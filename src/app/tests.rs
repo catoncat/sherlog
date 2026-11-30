@@ -36,6 +36,7 @@ fn resolved_paths(directory: &TempDir, raw_root: &Path) -> ResolvedPaths {
         default_pi_dir: directory.path().join("missing-pi"),
         default_dsh_dir: directory.path().join("missing-dsh"),
         default_antigravity_dir: directory.path().join("missing-antigravity"),
+        default_antigravity_cli_dir: directory.path().join("missing-antigravity-cli"),
         legacy_data_dirs: vec![],
     }
 }
@@ -1489,6 +1490,164 @@ fn antigravity_sync_find_read_page_round_trip() {
     let stats: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
     assert_eq!(stats["sessionCount"], 1);
     assert_eq!(stats["messageCount"], 2);
+}
+
+#[test]
+fn antigravity_and_antigravity_cli_bare_find_and_full_twin_rebind() {
+    let directory = TempDir::new().unwrap();
+    let app_root = directory.path().join("antigravity-brain");
+    let cli_root = directory.path().join("antigravity-cli-brain");
+    let app_id = "11111111-aaaa-4bbb-8ccc-222222222222";
+    let cli_id = "33333333-dddd-4eee-8fff-444444444444";
+
+    let app_logs = app_root.join(app_id).join(".system_generated").join("logs");
+    let cli_logs = cli_root.join(cli_id).join(".system_generated").join("logs");
+    std::fs::create_dir_all(&app_logs).unwrap();
+    std::fs::create_dir_all(&cli_logs).unwrap();
+
+    std::fs::write(
+        app_logs.join("transcript_full.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T09:00:00Z",
+                "content": "<USER_REQUEST>\nshared dual-root beacon from desktop\n</USER_REQUEST>"
+            })
+        ),
+    )
+    .unwrap();
+
+    std::fs::write(
+        cli_logs.join("transcript.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T09:01:00Z",
+                "truncated_fields": ["content"],
+                "content": "<USER_REQUEST>\nshared dual-root beacon compact\n<truncated 500 bytes>\n</ADDITIONAL_METADATA>"
+            })
+        ),
+    )
+    .unwrap();
+
+    let mut paths = resolved_paths(&directory, &directory.path().join("missing-codex"));
+    paths.default_antigravity_dir = app_root;
+    paths.default_antigravity_cli_dir = cli_root;
+    let mut services = NativeAppServices::new(paths.clone(), directory.path().to_path_buf());
+    let db = paths.db_path.to_string_lossy().into_owned();
+
+    for source in ["antigravity", "antigravity-cli"] {
+        let (code, _, stderr) = run_cli(
+            &mut services,
+            vec![
+                "shlog".to_owned(),
+                "sync".to_owned(),
+                "--source".to_owned(),
+                source.to_owned(),
+                "--db".to_owned(),
+                db.clone(),
+                "--json".to_owned(),
+            ],
+        );
+        assert_eq!(
+            code,
+            0,
+            "sync {source} failed: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+    }
+
+    let (code, stdout, stderr) = run_cli(
+        &mut services,
+        vec![
+            "shlog".to_owned(),
+            "find".to_owned(),
+            "shared dual-root beacon".to_owned(),
+            "--db".to_owned(),
+            db.clone(),
+            "--json".to_owned(),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    let find: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    let refs = find["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["sessionRef"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert!(refs.contains(&format!("antigravity:{app_id}")), "{refs:?}");
+    assert!(
+        refs.contains(&format!("antigravity-cli:{cli_id}")),
+        "{refs:?}"
+    );
+
+    std::fs::write(
+        cli_logs.join("transcript_full.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T09:01:00Z",
+                "content": "<USER_REQUEST>\nshared dual-root beacon untruncated body\n</USER_REQUEST>"
+            })
+        ),
+    )
+    .unwrap();
+
+    let (code, stdout, stderr) = run_cli(
+        &mut services,
+        vec![
+            "shlog".to_owned(),
+            "sync".to_owned(),
+            "--source".to_owned(),
+            "antigravity-cli".to_owned(),
+            "--prune".to_owned(),
+            "--db".to_owned(),
+            db.clone(),
+            "--json".to_owned(),
+        ],
+    );
+    assert_eq!(
+        code,
+        0,
+        "rebind sync failed: {}",
+        String::from_utf8_lossy(&stderr)
+    );
+    let sync: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(sync["updated"], 1);
+    assert_eq!(sync["added"], 0);
+    assert_eq!(sync["errors"], 0);
+
+    let (code, stdout, _) = run_cli(
+        &mut services,
+        vec![
+            "shlog".to_owned(),
+            "read-page".to_owned(),
+            format!("antigravity-cli:{cli_id}"),
+            "--db".to_owned(),
+            db,
+            "--json".to_owned(),
+        ],
+    );
+    assert_eq!(code, 0);
+    let page: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(
+        page["messages"][0]["contentText"],
+        "shared dual-root beacon untruncated body"
+    );
 }
 
 #[test]

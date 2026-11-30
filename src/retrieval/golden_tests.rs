@@ -401,6 +401,7 @@ fn global_merge_uses_rrf_and_stable_cross_source_order() {
             SourceId::Pi,
             SourceId::Dsh,
             SourceId::Antigravity,
+            SourceId::AntigravityCli,
         ]
     );
     assert_eq!(

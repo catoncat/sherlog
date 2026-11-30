@@ -13,7 +13,7 @@ description: "Search local agent-session history to recover prior decisions, com
 2. **取证**：原样执行 candidate 的 `read:` 行（`--json` 时为 `evidenceRead.command`），或自行 `read-range` / `read-page`。完成：每个历史事实都有 `read-*` 返回内容支持；`hasMore=true` 且目标上下文未解决时继续翻页，抽样则说明边界。
 3. **证明范围**：只在回答依赖 latest / completeness / miss 结论时，对相同 selector 跑 `status --json`。完成：按 `recommendedAction` 决定 query、同范围 sync，或说明无法证明。
 
-`find` 默认搜全部 source，`sync` 默认只写 Codex：跨 source 结论依赖 freshness 时，对每个相关 source 用 `shlog sync --source <id>`（`claude-code` / `pi` / `dsh` / `antigravity`），不要用裸 `shlog sync` 去补它们；文本输出的 `scope:` / `next:` 行与 JSON `nextAction` 会给出具体 source。
+`find` 默认搜全部 source，`sync` 默认只写 Codex：跨 source 结论依赖 freshness 时，对每个相关 source 用 `shlog sync --source <id>`（`claude-code` / `pi` / `dsh` / `antigravity` / `antigravity-cli`），不要用裸 `shlog sync` 去补它们；文本输出的 `scope:` / `next:` 行与 JSON `nextAction` 会给出具体 source。
 4. **报告**：不确定处明确说明；不伪造完整性或不存在的证据。
 
 直接执行匹配任务的只读命令，不用 `status` / `sync` 预检；失败时按宿主权限原样执行 recommended（或唯一）typed `nextAction.commands[].command`。不要自行重建命令，也不要把 cwd/root/selector 查询扩成 `all(root)`。
@@ -21,7 +21,7 @@ description: "Search local agent-session history to recover prior decisions, com
 ## 不变量
 
 - `find/read/list/stats/cold list` 只读；`sync` 是唯一 content writer；`cold add/remove` 只写 retention state。只读命令不隐式 sync/migrate。
-- `find` 默认跨全部 source，`sync` 默认只写 Codex；裸 `shlog sync` 不会刷新 `pi`/`claude-code`/`dsh`/`antigravity`，需要该 source 的 freshness 时显式 `--source <id>`。
+- `find` 默认跨全部 source，`sync` 默认只写 Codex；裸 `shlog sync` 不会刷新 `pi`/`claude-code`/`dsh`/`antigravity`/`antigravity-cli`，需要该 source 的 freshness 时显式 `--source <id>`。
 - 内容事实只能来自 `read-*`；title/summary/snippet/profile 命中只是 candidate。文本输出的 `coverage:` 行是 stored proof，不是 freshness。
 - message anchor 走 `read-range`；profile-only 命中不伪造 seq；`anchor_not_found` 时按 nextAction 回退。
 - `find --cwd` 构造 exact cwd selector；`list --cwd` 是 substring filter，两者 coverage 语义不同。

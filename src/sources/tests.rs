@@ -1210,16 +1210,16 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
     let logs_dir = root.join(session_id).join(".system_generated").join("logs");
     fs::create_dir_all(logs_dir.join("chunks").join("transcript")).unwrap();
 
-    // Companion files that must be ignored during discovery.
+    // Companion files that must be shadowed or ignored during discovery.
     write_lines(
-        &logs_dir.join("transcript_full.jsonl"),
+        &logs_dir.join("transcript.jsonl"),
         &[json!({
             "step_index": 0,
             "source": "USER_EXPLICIT",
             "type": "USER_INPUT",
             "status": "DONE",
             "created_at": "2026-11-30T08:08:38Z",
-            "content": "full transcript duplicate must not scan"
+            "content": "compact transcript duplicate must not scan"
         })
         .to_string()],
     );
@@ -1239,7 +1239,7 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
         .to_string()],
     );
 
-    let transcript = logs_dir.join("transcript.jsonl");
+    let transcript = logs_dir.join("transcript_full.jsonl");
     write_lines(
         &transcript,
         &[
@@ -1249,7 +1249,7 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
                 "type": "USER_INPUT",
                 "status": "DONE",
                 "created_at": "2026-11-30T08:08:38Z",
-                "content": "<USER_REQUEST>\naccepted wrapped user request\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-30T16:08:38+08:00.\nsecret uploaded image path must not leak\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nsettings change must not leak\n</USER_SETTINGS_CHANGE>",
+                "content": "<USER_REQUEST>\naccepted wrapped user request\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-30T16:08:38+08:00.\nsecret uploaded image path must not leak\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nsettings change must not leak\n</USER_SETTINGS_CHANGE>\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user.\n<SYSTEM_MESSAGE>\nhook system note mentioning </USER_REQUEST> must not leak\n</SYSTEM_MESSAGE>",
                 "media": [{"uri": "file:///secret-attachment.png"}]
             })
             .to_string(),
@@ -1287,14 +1287,14 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
                 "content": "accepted antigravity assistant reply"
             })
             .to_string(),
-            // Plain (unwrapped) explicit user input.
+            // Plain (unwrapped) explicit user input with trailing injected block.
             json!({
                 "step_index": 4,
                 "source": "USER_EXPLICIT",
                 "type": "USER_INPUT",
                 "status": "DONE",
                 "created_at": "2026-11-30T08:09:00Z",
-                "content": "accepted plain user follow-up"
+                "content": "accepted plain user follow-up\n<ADDITIONAL_METADATA>\nplain trailing metadata must not leak\n</ADDITIONAL_METADATA>"
             })
             .to_string(),
             // System / error / non-DONE / non-explicit records: rejected.
@@ -1344,6 +1344,26 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
                 "content": "<USER_REQUEST>\n  \n</USER_REQUEST>\n<ADDITIONAL_METADATA>empty wrapper metadata must not leak</ADDITIONAL_METADATA>"
             })
             .to_string(),
+            // Artifact approval UI header with empty <USER_REQUEST>: rejected without leaking URI or metadata.
+            json!({
+                "step_index": 10,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:09:06Z",
+                "content": "Comments on artifact URI: file:///secret-local-artifact-path.md\n\nThe user has approved this document.\n\n\n<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nartifact approval metadata must not leak\n</ADDITIONAL_METADATA>"
+            })
+            .to_string(),
+            // Artifact comment UI header with explicit <USER_REQUEST> body: only inner body accepted.
+            json!({
+                "step_index": 11,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:09:10Z",
+                "content": "Comments on artifact URI: file:///secret-comment-artifact-path.md\n\n\n<USER_REQUEST>\naccepted artifact comment request\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nartifact comment metadata must not leak\n</ADDITIONAL_METADATA>"
+            })
+            .to_string(),
         ],
     );
 
@@ -1363,8 +1383,8 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
     assert_eq!(projected.session.model, "gemini-4-neon-high");
     assert_eq!(projected.session.title, "accepted wrapped user request");
     assert_eq!(projected.session.started_at, "2026-11-30T08:08:38Z");
-    assert_eq!(projected.session.ended_at, "2026-11-30T08:09:00Z");
-    assert_eq!(projected.documents.len(), 3);
+    assert_eq!(projected.session.ended_at, "2026-11-30T08:09:10Z");
+    assert_eq!(projected.documents.len(), 4);
     assert_eq!(
         projected.documents[0].message.content_text,
         "accepted wrapped user request"
@@ -1377,6 +1397,10 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
         projected.documents[2].message.content_text,
         "accepted plain user follow-up"
     );
+    assert_eq!(
+        projected.documents[3].message.content_text,
+        "accepted artifact comment request"
+    );
     assert!(
         projected
             .documents
@@ -1388,7 +1412,14 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
     for rejected in [
         "secret uploaded image path must not leak",
         "settings change must not leak",
+        "hook system note mentioning",
+        "plain trailing metadata must not leak",
         "secret-attachment.png",
+        "secret-local-artifact-path.md",
+        "The user has approved this document",
+        "artifact approval metadata must not leak",
+        "secret-comment-artifact-path.md",
+        "artifact comment metadata must not leak",
         "planner thinking must not leak",
         "second thinking must not leak",
         "tool arg must not leak",
@@ -1398,7 +1429,7 @@ fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
         "in-flight response must not leak",
         "implicit user input must not leak",
         "empty wrapper metadata must not leak",
-        "full transcript duplicate must not scan",
+        "compact transcript duplicate must not scan",
         "chunk duplicate must not scan",
     ] {
         assert!(
@@ -1517,4 +1548,73 @@ fn antigravity_rejected_append_preserves_accepted_fingerprint_and_rejects_incomp
         after_accepted.files[0].accepted_fingerprint,
         baseline.files[0].accepted_fingerprint
     );
+}
+
+#[test]
+fn antigravity_cli_compact_fallback_recovers_middle_truncated_request_without_leaking_tail() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("antigravity-cli");
+    let session_id = "db4cb0b3-4678-4701-b50f-ba06705c09a7";
+    let logs_dir = root.join(session_id).join(".system_generated").join("logs");
+    fs::create_dir_all(&logs_dir).unwrap();
+    let compact = logs_dir.join("transcript.jsonl");
+    write_lines(
+        &compact,
+        &[
+            // Real middle-truncation shape: `</USER_REQUEST>` fell inside `<truncated N bytes>`
+            // while injected orchestrator/settings tags survived in the tail.
+            json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-28T12:46:00Z",
+                "truncated_fields": ["content"],
+                "content": "<USER_REQUEST>\nsurviving middle-truncated cli prompt\n<truncated 8084 bytes>\n</ORCHESTRATOR>\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\ntruncated tail settings must not leak\n</USER_SETTINGS_CHANGE>"
+            })
+            .to_string(),
+            // Without `truncated_fields: ["content"]`, an unclosed `<USER_REQUEST>` must still fail closed
+            // even if the body mentions `<truncated N bytes>`.
+            json!({
+                "step_index": 1,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-28T12:47:00Z",
+                "content": "<USER_REQUEST>\nunclosed non-truncated prompt must not project\n<truncated 12 bytes>\n<ADDITIONAL_METADATA>unclosed tail</ADDITIONAL_METADATA>"
+            })
+            .to_string(),
+        ],
+    );
+
+    let scan = scan_all(SourceId::AntigravityCli, &root);
+    assert_eq!(scan.files.len(), 1);
+    assert_eq!(scan.files[0].file_path, compact);
+    let projected = expect_projected(project(&scan.files[0], scan.files[0].size, None));
+    assert_eq!(projected.session.source_id, SourceId::AntigravityCli);
+    assert_eq!(
+        projected.session.session_key,
+        format!("antigravity-cli:{session_id}")
+    );
+    assert_eq!(
+        projected.session.title,
+        "surviving middle-truncated cli prompt"
+    );
+    assert_eq!(projected.documents.len(), 1);
+    assert_eq!(
+        projected.documents[0].message.content_text,
+        "surviving middle-truncated cli prompt"
+    );
+    let searchable = serde_json::to_string(&projected).unwrap();
+    for rejected in [
+        "ORCHESTRATOR",
+        "truncated tail settings must not leak",
+        "unclosed non-truncated prompt must not project",
+        "unclosed tail",
+    ] {
+        assert!(
+            !searchable.contains(rejected),
+            "AntigravityCli leaked {rejected}"
+        );
+    }
 }

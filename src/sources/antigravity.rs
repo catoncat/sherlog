@@ -1,10 +1,9 @@
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::identity::SourceId;
 use crate::model::{MessageRole, SourceKind};
 
 use super::catalog::AcceptedMetadata;
@@ -16,8 +15,18 @@ use super::{
     first_user_title, time_range,
 };
 
+const FULL_TRANSCRIPT_FILE: &str = "transcript_full.jsonl";
+const COMPACT_TRANSCRIPT_FILE: &str = "transcript.jsonl";
 const USER_REQUEST_OPEN: &str = "<USER_REQUEST>";
 const USER_REQUEST_CLOSE: &str = "</USER_REQUEST>";
+const TRUNCATED_OPEN: &str = "<truncated ";
+const TRUNCATED_CLOSE: &str = " bytes>";
+const INJECTED_ENVELOPE_PREFIXES: &[&str] = &[
+    "<ADDITIONAL_METADATA>",
+    "<USER_SETTINGS_CHANGE>",
+    "The following is a <SYSTEM_MESSAGE>",
+    "<SYSTEM_MESSAGE>",
+];
 
 #[derive(Debug)]
 struct AcceptedMessage {
@@ -26,13 +35,18 @@ struct AcceptedMessage {
     timestamp: String,
 }
 
-/// Antigravity stores each session under:
-/// `<root>/<conversation-id>/.system_generated/logs/transcript.jsonl`
-/// alongside `transcript_full.jsonl` and `logs/chunks/**`. Only the compact
-/// top-level `transcript.jsonl` is indexed so a session is scanned once and
-/// untruncated tool-output dumps are skipped.
+/// Antigravity and Antigravity CLI (`agy`) store each session under
+/// `<root>/<conversation-id>/.system_generated/logs/` with `transcript_full.jsonl`
+/// (untruncated records) and `transcript.jsonl` (middle-truncated compact copy),
+/// alongside `logs/chunks/**` and `logs/media/**`. Discovery accepts both
+/// top-level transcript files and `SourceCatalog::scan` shadows the compact twin
+/// behind `transcript_full.jsonl`, indexing full dialogue text once per session
+/// while falling back to `transcript.jsonl` when only the compact file exists.
 pub(crate) fn is_transcript_file(path: &Path) -> bool {
-    if path.file_name() != Some(OsStr::new("transcript.jsonl")) {
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    if name != FULL_TRANSCRIPT_FILE && name != COMPACT_TRANSCRIPT_FILE {
         return false;
     }
     let Some(logs_dir) = path.parent() else {
@@ -50,11 +64,29 @@ pub(crate) fn is_transcript_file(path: &Path) -> bool {
     session_dir_id(path).is_some()
 }
 
+pub(crate) fn is_compact_transcript(path: &Path) -> bool {
+    is_transcript_file(path) && path.file_name() == Some(OsStr::new(COMPACT_TRANSCRIPT_FILE))
+}
+
+/// The sibling transcript representation of the same Antigravity session:
+/// `transcript_full.jsonl` <-> `transcript.jsonl`.
+pub(crate) fn transcript_twin(path: &Path) -> Option<PathBuf> {
+    if !is_transcript_file(path) {
+        return None;
+    }
+    let twin = match path.file_name()?.to_str()? {
+        FULL_TRANSCRIPT_FILE => COMPACT_TRANSCRIPT_FILE,
+        COMPACT_TRANSCRIPT_FILE => FULL_TRANSCRIPT_FILE,
+        _ => return None,
+    };
+    Some(path.with_file_name(twin))
+}
+
 pub(crate) fn inventory_metadata(path: &Path) -> Result<Option<AcceptedMetadata>, SourceError> {
     let mut path_date = None;
     let mut accepted_count = 0_usize;
     let mut hasher = Sha256::new();
-    hasher.update(b"sherlog:antigravity:accepted:v1");
+    hasher.update(b"sherlog:antigravity:accepted:v2");
 
     scan_json_records(path, None, |record| {
         if let Some(model) = accepted_model(record) {
@@ -88,7 +120,7 @@ pub(crate) fn project(
 ) -> Result<ProjectionOutcome, SourceError> {
     if let Some(checkpoint) = checkpoint {
         return Ok(ProjectionOutcome::FullRequired {
-            reason: if checkpoint.source_id == SourceId::Antigravity {
+            reason: if checkpoint.source_id == file.source_id {
                 FullProjectionReason::DeltaUnsupported
             } else {
                 FullProjectionReason::SourceMismatch
@@ -130,12 +162,12 @@ pub(crate) fn project(
         });
     }
     let checkpoint = ProjectionCheckpoint {
-        source_id: SourceId::Antigravity,
+        source_id: file.source_id,
         file_identity: read.proof.opened.identity.clone(),
         indexed_bytes: read.proof.safe_offset,
         prefix_digest: read.safe_prefix_digest,
         next_seq: documents.len() as i64,
-        reducer_state: r#"{"version":1,"mode":"full_only"}"#.to_owned(),
+        reducer_state: r#"{"version":2,"mode":"full_only"}"#.to_owned(),
     };
     if documents.is_empty() {
         return Ok(ProjectionOutcome::Skipped(EmptyProjection {
@@ -146,11 +178,11 @@ pub(crate) fn project(
 
     let native_session_id =
         session_dir_id(&file.file_path).unwrap_or_else(|| fallback_session_id(file));
-    let session_key = format!("antigravity:{native_session_id}");
+    let session_key = format!("{}:{native_session_id}", file.source_id);
     let fallback = fallback_timestamp(file);
     let (started_at, ended_at) = time_range(&documents, [], &fallback);
     let session = SessionProjection {
-        source_id: SourceId::Antigravity,
+        source_id: file.source_id,
         native_session_id,
         session_key: session_key.clone(),
         session_uuid: session_key,
@@ -188,6 +220,13 @@ fn is_done_record(record: &Map<String, Value>) -> bool {
     record.get("status").and_then(Value::as_str) == Some("DONE")
 }
 
+fn is_content_truncated(record: &Map<String, Value>) -> bool {
+    record
+        .get("truncated_fields")
+        .and_then(Value::as_array)
+        .is_some_and(|fields| fields.iter().any(|field| field.as_str() == Some("content")))
+}
+
 fn accepted_model(record: &Map<String, Value>) -> Option<String> {
     if !is_done_record(record)
         || record.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE")
@@ -213,7 +252,7 @@ fn accepted_message(record: &Map<String, Value>) -> Option<AcceptedMessage> {
     ) {
         (Some("USER_INPUT"), Some("USER_EXPLICIT")) => {
             let raw = string(record, "content");
-            let content_text = extract_user_request(&raw);
+            let content_text = extract_user_request(&raw, is_content_truncated(record));
             (!content_text.is_empty()).then_some(AcceptedMessage {
                 role: MessageRole::User,
                 content_text,
@@ -233,18 +272,68 @@ fn accepted_message(record: &Map<String, Value>) -> Option<AcceptedMessage> {
 }
 
 /// Antigravity wraps explicit user prompts in `<USER_REQUEST>...</USER_REQUEST>`
-/// followed by injected `<ADDITIONAL_METADATA>` / `<USER_SETTINGS_CHANGE>`
-/// blocks. Extract only the user request body when that envelope is present;
-/// an unclosed envelope is rejected so trailing metadata never leaks.
-fn extract_user_request(raw: &str) -> String {
+/// (sometimes preceded by UI headers like `Comments on artifact URI: file:///...`)
+/// and appends `<ADDITIONAL_METADATA>`, `<USER_SETTINGS_CHANGE>`, or hook
+/// `<SYSTEM_MESSAGE>` blocks. Extract only the `<USER_REQUEST>` body when that
+/// tag appears anywhere; in middle-truncated compact `transcript.jsonl` records
+/// where `<truncated N bytes>` swallowed `</USER_REQUEST>`, keep only the user
+/// prefix before the truncation marker. Unclosed non-truncated envelopes fail
+/// closed so injected metadata and local file URIs never leak.
+fn extract_user_request(raw: &str, content_truncated: bool) -> String {
     let trimmed = raw.trim();
-    let Some(after_open) = trimmed.strip_prefix(USER_REQUEST_OPEN) else {
-        return trimmed.to_owned();
+    let Some(open_index) = trimmed.find(USER_REQUEST_OPEN) else {
+        return strip_line_injected_envelopes(trimmed).trim().to_owned();
     };
-    let Some(close_index) = after_open.rfind(USER_REQUEST_CLOSE) else {
-        return String::new();
-    };
-    after_open[..close_index].trim().to_owned()
+    let after_open = &trimmed[open_index + USER_REQUEST_OPEN.len()..];
+    if let Some(close_index) = find_outer_user_request_close(after_open) {
+        return after_open[..close_index].trim().to_owned();
+    }
+    if content_truncated && let Some(trunc_index) = find_truncation_marker(after_open) {
+        return strip_line_injected_envelopes(&after_open[..trunc_index])
+            .trim()
+            .to_owned();
+    }
+    String::new()
+}
+
+fn find_outer_user_request_close(after_open: &str) -> Option<usize> {
+    for (index, _) in after_open.rmatch_indices(USER_REQUEST_CLOSE) {
+        let tail = after_open[index + USER_REQUEST_CLOSE.len()..].trim_start();
+        if tail.is_empty()
+            || INJECTED_ENVELOPE_PREFIXES
+                .iter()
+                .any(|prefix| tail.starts_with(prefix))
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn find_truncation_marker(text: &str) -> Option<usize> {
+    for (start, _) in text.match_indices(TRUNCATED_OPEN) {
+        let rest = &text[start + TRUNCATED_OPEN.len()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && rest[digits..].starts_with(TRUNCATED_CLOSE) {
+            return Some(start);
+        }
+    }
+    None
+}
+
+fn strip_line_injected_envelopes(text: &str) -> &str {
+    let mut cut = text.len();
+    for prefix in INJECTED_ENVELOPE_PREFIXES {
+        if text.starts_with(prefix) {
+            return "";
+        }
+        for (index, _) in text.match_indices(prefix) {
+            if text.as_bytes().get(index.wrapping_sub(1)) == Some(&b'\n') {
+                cut = cut.min(index - 1);
+            }
+        }
+    }
+    &text[..cut]
 }
 
 fn role_text(role: MessageRole) -> &'static str {

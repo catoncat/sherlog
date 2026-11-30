@@ -80,6 +80,7 @@ pub struct ResolvedPaths {
     pub default_pi_dir: PathBuf,
     pub default_dsh_dir: PathBuf,
     pub default_antigravity_dir: PathBuf,
+    pub default_antigravity_cli_dir: PathBuf,
     pub legacy_data_dirs: Vec<PathBuf>,
 }
 
@@ -91,6 +92,7 @@ impl ResolvedPaths {
             SourceId::Pi => &self.default_pi_dir,
             SourceId::Dsh => &self.default_dsh_dir,
             SourceId::Antigravity => &self.default_antigravity_dir,
+            SourceId::AntigravityCli => &self.default_antigravity_cli_dir,
         }
     }
 }
@@ -125,6 +127,10 @@ pub fn resolve_paths(env: &EnvSnapshot, cwd: &Path, home: &Path) -> ResolvedPath
         default_pi_dir: resolve_lexical(home.join(".pi/agent/sessions"), cwd),
         default_dsh_dir: resolve_lexical(home.join(".dsh/sessions"), cwd),
         default_antigravity_dir: resolve_lexical(home.join(".gemini/antigravity/brain"), cwd),
+        default_antigravity_cli_dir: resolve_lexical(
+            home.join(".gemini/antigravity-cli/brain"),
+            cwd,
+        ),
         legacy_data_dirs,
     }
 }
@@ -452,6 +458,10 @@ mod tests {
             Path::new("/Users/tester/.gemini/antigravity/brain")
         );
         assert_eq!(
+            resolved.default_source_root(SourceId::AntigravityCli),
+            Path::new("/Users/tester/.gemini/antigravity-cli/brain")
+        );
+        assert_eq!(
             resolved.legacy_data_dirs,
             [
                 PathBuf::from("/state/cxs"),
@@ -596,6 +606,7 @@ mod tests {
             default_pi_dir: base.path().join("pi"),
             default_dsh_dir: base.path().join("dsh"),
             default_antigravity_dir: base.path().join("antigravity"),
+            default_antigravity_cli_dir: base.path().join("antigravity-cli"),
             legacy_data_dirs: vec![first.clone(), second.clone()],
         };
 
@@ -627,6 +638,7 @@ mod tests {
             default_pi_dir: base.path().join("pi"),
             default_dsh_dir: base.path().join("dsh"),
             default_antigravity_dir: base.path().join("antigravity"),
+            default_antigravity_cli_dir: base.path().join("antigravity-cli"),
             legacy_data_dirs: vec![legacy.clone(), legacy.clone()],
         };
 
