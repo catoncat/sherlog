@@ -5,6 +5,7 @@
 //! byte-bounded source file into privacy-reviewed documents. Source-specific
 //! record formats and allowlists remain private to this module.
 
+mod antigravity;
 mod catalog;
 mod claude_code;
 mod codex;

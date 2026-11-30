@@ -1,6 +1,6 @@
 # Source Adapter Contracts
 
-This document defines the searchable projection contract for the native Rust source adapters. It is not a promise that upstream transcript formats are stable. `claude-code`, `pi`, and `dsh` remain experimental transcript readers.
+This document defines the searchable projection contract for the native Rust source adapters. It is not a promise that upstream transcript formats are stable. `claude-code`, `pi`, `dsh`, `antigravity`, and `antigravity-cli` remain experimental transcript readers.
 
 ## Public seam
 
@@ -10,7 +10,7 @@ This document defines the searchable projection contract for the native Rust sou
 - projection converts one byte-bounded `SourceFile` into a privacy-reviewed `SessionProjection`, accepted message documents, `ReadProof`, and an opaque checkpoint.
 - source-specific JSON keys, allowlists, reducer state, and raw-format drift remain private adapter implementation.
 
-The registry is static: `codex`, `claude-code`, `pi`, `dsh`. Adding a runtime plugin is not part of this contract.
+The registry is static: `codex`, `claude-code`, `pi`, `dsh`, `antigravity`, `antigravity-cli`. Adding a runtime plugin is not part of this contract.
 
 ## Shared invariants
 
@@ -170,6 +170,37 @@ Rejected:
 DSH currently requests full replay when an existing checkpoint is offered (`DeltaUnsupported`). Raw byte locators are `0` because decompressed JSONL offsets are not positions in the compressed file; `read-*` serves text from SQLite. (Codex compressed rollouts keep decompressed offsets instead, because those equal the plain rollout's offsets; see Codex storage forms.)
 
 A torn final zstd frame (interrupted or in-flight write; DSH repairs torn tails itself) ends the decodable record stream without failing the file: the complete prefix is projected, and the next sync replays in full once the file is repaired. Any other decode failure (corrupt header, corrupt block, bad frame parameter) remains a hard per-file error.
+
+## Antigravity & Antigravity CLI adapter (experimental)
+
+Implementation: `src/sources/antigravity.rs` (shared by `antigravity` and `antigravity-cli`).
+
+Source layouts:
+
+- `antigravity`: `~/.gemini/antigravity/brain/<conversation-id>/.system_generated/logs/`
+- `antigravity-cli`: `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/`
+
+Each session directory contains `transcript_full.jsonl` (untruncated records) alongside `transcript.jsonl` (middle-truncated compact copy) and `logs/chunks/**` / `logs/media/**`. Discovery accepts both top-level transcript files and shadows `transcript.jsonl` behind `transcript_full.jsonl` (`superseded_path` links the pair), so each session is indexed once from its untruncated dialogue when present and falls back to `transcript.jsonl` only when `transcript_full.jsonl` is absent; `logs/chunks/**` and `logs/media/**` are ignored.
+
+Accepted metadata/profile input:
+
+- `nativeSessionId` from the `<conversation-id>` directory name (fallback: hashed file stem); `sessionKey` is `<source>:<nativeSessionId>`;
+- latest completed `PLANNER_RESPONSE` (`source = "MODEL"`, `status = "DONE"`) non-empty `model`;
+- `pathDate` derived from the first accepted message's `created_at` timestamp. Antigravity transcript files do not carry a workspace `cwd` field, so `cwd` stays empty (avoiding coupling to daemon-owned `.pb`/SQLite UI databases).
+
+Accepted message input:
+
+- `type = "USER_INPUT"` with `source = "USER_EXPLICIT"`, `status = "DONE"`, and non-empty `created_at`. Whenever `<USER_REQUEST>` appears anywhere in `content` (including after UI headers such as `Comments on artifact URI: file:///...`), only the inner body before the outer `</USER_REQUEST>` is accepted, stripping surrounding UI headers and trailing `<ADDITIONAL_METADATA>` / `<USER_SETTINGS_CHANGE>` / `<SYSTEM_MESSAGE>` envelopes. In middle-truncated compact `transcript.jsonl` records (`truncated_fields` containing `"content"`) where `<truncated N bytes>` swallowed `</USER_REQUEST>`, only the prefix before `<truncated N bytes>` is retained; non-truncated unclosed `<USER_REQUEST>` envelopes fail closed;
+- `type = "PLANNER_RESPONSE"` with `source = "MODEL"`, `status = "DONE"`, non-empty `created_at`, and non-empty `content`.
+
+Rejected:
+
+- `GENERIC` (tool outputs), `SYSTEM_MESSAGE`, `ERROR_MESSAGE`, `CHECKPOINT`, and unknown record types;
+- non-`DONE` records, non-`USER_EXPLICIT` user inputs, and non-`MODEL` planner responses (subagent/worker transcripts with no explicit user input and no assistant text produce `EmptyProjection` and are skipped);
+- `thinking`, `tool_calls`, `media` attachments, token counts, local UI `file:///` headers, and injected prompt envelopes;
+- incomplete records (missing `created_at` or empty extracted text) and malformed/non-object lines.
+
+Both `antigravity` and `antigravity-cli` currently request full replay when an existing checkpoint is offered (`DeltaUnsupported`).
 
 ## Derived profile fields
 

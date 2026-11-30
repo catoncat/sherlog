@@ -30,10 +30,19 @@ pub enum SourceId {
     ClaudeCode,
     Pi,
     Dsh,
+    Antigravity,
+    AntigravityCli,
 }
 
 impl SourceId {
-    pub const ALL: [Self; 4] = [Self::Codex, Self::ClaudeCode, Self::Pi, Self::Dsh];
+    pub const ALL: [Self; 6] = [
+        Self::Codex,
+        Self::ClaudeCode,
+        Self::Pi,
+        Self::Dsh,
+        Self::Antigravity,
+        Self::AntigravityCli,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -41,6 +50,8 @@ impl SourceId {
             Self::ClaudeCode => "claude-code",
             Self::Pi => "pi",
             Self::Dsh => "dsh",
+            Self::Antigravity => "antigravity",
+            Self::AntigravityCli => "antigravity-cli",
         }
     }
 }
@@ -60,6 +71,8 @@ impl FromStr for SourceId {
             "claude-code" => Ok(Self::ClaudeCode),
             "pi" => Ok(Self::Pi),
             "dsh" => Ok(Self::Dsh),
+            "antigravity" => Ok(Self::Antigravity),
+            "antigravity-cli" => Ok(Self::AntigravityCli),
             _ => Err(UnsupportedSourceId(value.to_owned())),
         }
     }
@@ -72,7 +85,7 @@ impl fmt::Display for UnsupportedSourceId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "unsupported source {:?}; expected codex, claude-code, pi, or dsh",
+            "unsupported source {:?}; expected codex, claude-code, pi, dsh, antigravity, or antigravity-cli",
             self.0
         )
     }

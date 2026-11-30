@@ -1026,7 +1026,9 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("next:     shlog sync --source <claude-code|pi|dsh>"),
+            text.contains(
+                "next:     shlog sync --source <claude-code|pi|dsh|antigravity|antigravity-cli>"
+            ),
             "{text}"
         );
     }

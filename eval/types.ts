@@ -1,10 +1,10 @@
 export type MessageRole = "user" | "assistant";
 export type MatchSource = "message" | "session";
 export type FindMatchRole = MessageRole | "session";
-export type SessionSourceId = "codex" | "claude-code" | "pi" | "dsh";
+export type SessionSourceId = "codex" | "claude-code" | "pi" | "dsh" | "antigravity" | "antigravity-cli";
 
 export const DEFAULT_SESSION_SOURCE_ID: SessionSourceId = "codex";
-export const SESSION_SOURCE_IDS = ["codex", "claude-code", "pi", "dsh"] as const satisfies readonly SessionSourceId[];
+export const SESSION_SOURCE_IDS = ["codex", "claude-code", "pi", "dsh", "antigravity", "antigravity-cli"] as const satisfies readonly SessionSourceId[];
 
 export function isSessionSourceId(value: string): value is SessionSourceId {
   return (SESSION_SOURCE_IDS as readonly string[]).includes(value);

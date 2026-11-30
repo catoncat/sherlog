@@ -16,7 +16,7 @@ use super::{
     ProjectionCheckpoint, ProjectionOutcome, SourceError, SourceFile, SourceMetadataCache,
     SourceScan, SourceScanFailure,
 };
-use super::{claude_code, codex, dsh, pi};
+use super::{antigravity, claude_code, codex, dsh, pi};
 
 /// Versioned per-source prefix for accepted-record fingerprints.  Bumping one
 /// of these makes every cached fingerprint from the previous interpretation
@@ -26,6 +26,8 @@ const CODEX_ACCEPTED_PREFIX: &str = codex::ACCEPTED_PREFIX;
 const CLAUDE_ACCEPTED_PREFIX: &str = "accepted-v1:claude-code:";
 const PI_ACCEPTED_PREFIX: &str = "accepted-v1:pi:";
 const DSH_ACCEPTED_PREFIX: &str = "accepted-v1:dsh:";
+const ANTIGRAVITY_ACCEPTED_PREFIX: &str = "accepted-v2:antigravity:";
+const ANTIGRAVITY_CLI_ACCEPTED_PREFIX: &str = "accepted-v2:antigravity-cli:";
 
 #[derive(Clone, Debug)]
 pub(crate) struct AcceptedMetadata {
@@ -127,6 +129,8 @@ impl SourceCatalog {
         }
         if source_id == SourceId::Codex {
             drop_shadowed_codex_twins(&mut candidates);
+        } else if matches!(source_id, SourceId::Antigravity | SourceId::AntigravityCli) {
+            drop_shadowed_antigravity_twins(&mut candidates);
         }
 
         for path in candidates {
@@ -224,11 +228,13 @@ impl SourceCatalog {
 
     /// Another storage path of the same raw session that `file` replaces: a
     /// stored cursor or projection under that path is stale once `file` is
-    /// projected. Only Codex has one (`x.jsonl` <-> `x.jsonl.zst`); the scan
+    /// projected. Codex (`x.jsonl` <-> `x.jsonl.zst`) and Antigravity
+    /// (`transcript_full.jsonl` <-> `transcript.jsonl`) each have one; the scan
     /// never selects both, so the twin is never itself a current source file.
     pub fn superseded_path(&self, source_id: SourceId, path: &Path) -> Option<PathBuf> {
         match source_id {
             SourceId::Codex => codex::rollout_twin(path),
+            SourceId::Antigravity | SourceId::AntigravityCli => antigravity::transcript_twin(path),
             SourceId::ClaudeCode | SourceId::Pi | SourceId::Dsh => None,
         }
     }
@@ -244,6 +250,9 @@ impl SourceCatalog {
             SourceId::ClaudeCode => claude_code::project(file, read_limit, checkpoint),
             SourceId::Pi => pi::project(file, read_limit, checkpoint),
             SourceId::Dsh => dsh::project(file, read_limit, checkpoint),
+            SourceId::Antigravity | SourceId::AntigravityCli => {
+                antigravity::project(file, read_limit, checkpoint)
+            }
         }
     }
 }
@@ -259,6 +268,10 @@ fn source_file_accepted(source_id: SourceId, path: &Path) -> bool {
         // that exact compressed suffix is decoded as zstd.
         SourceId::Codex => codex::is_rollout_file(path),
         SourceId::ClaudeCode | SourceId::Pi => extension == Some("jsonl"),
+        // Antigravity stores `transcript_full.jsonl`, `transcript.jsonl`, and
+        // `chunks/**` under `<session-id>/.system_generated/logs/`. Accept both
+        // top-level transcript files and shadow the compact twin in `scan`.
+        SourceId::Antigravity | SourceId::AntigravityCli => antigravity::is_transcript_file(path),
     }
 }
 
@@ -278,6 +291,21 @@ fn drop_shadowed_codex_twins(candidates: &mut Vec<PathBuf>) {
     });
 }
 
+/// Antigravity maintains `transcript_full.jsonl` alongside middle-truncated
+/// `transcript.jsonl` in the same `logs/` directory. Read the untruncated full
+/// file whenever both exist and fall back to `transcript.jsonl` only when the
+/// full file is absent.
+fn drop_shadowed_antigravity_twins(candidates: &mut Vec<PathBuf>) {
+    let present = candidates
+        .iter()
+        .cloned()
+        .collect::<std::collections::HashSet<_>>();
+    candidates.retain(|path| {
+        !antigravity::is_compact_transcript(path)
+            || antigravity::transcript_twin(path).is_none_or(|full| !present.contains(&full))
+    });
+}
+
 fn accepted_metadata(
     source_id: SourceId,
     path: &Path,
@@ -294,6 +322,7 @@ fn accepted_metadata(
         SourceId::ClaudeCode => claude_code::inventory_metadata(path),
         SourceId::Pi => pi::inventory_metadata(path),
         SourceId::Dsh => dsh::inventory_metadata(path),
+        SourceId::Antigravity | SourceId::AntigravityCli => antigravity::inventory_metadata(path),
     }
 }
 
@@ -303,6 +332,8 @@ fn accepted_fingerprint_prefix(source_id: SourceId) -> &'static str {
         SourceId::ClaudeCode => CLAUDE_ACCEPTED_PREFIX,
         SourceId::Pi => PI_ACCEPTED_PREFIX,
         SourceId::Dsh => DSH_ACCEPTED_PREFIX,
+        SourceId::Antigravity => ANTIGRAVITY_ACCEPTED_PREFIX,
+        SourceId::AntigravityCli => ANTIGRAVITY_CLI_ACCEPTED_PREFIX,
     }
 }
 
