@@ -198,6 +198,21 @@
   <main>
     <section>
       <div class="release-header">
+        <span class="release-version">v0.6.4</span>
+        <span class="release-date">2026-11-30</span>
+      </div>
+      <ul class="en">
+        <li><strong>Experimental Antigravity and Antigravity CLI sources.</strong> <code>shlog sync --source antigravity</code> (<code>~/.gemini/antigravity/brain</code>) and <code>shlog sync --source antigravity-cli</code> (<code>~/.gemini/antigravity-cli/brain</code>) index local Google Antigravity desktop/IDE and <code>agy</code> CLI conversations into the same SQLite FTS5 index, and bare cross-source <code>shlog find</code> searches both roots. Contributed by @z2z23n0 (#127).</li>
+        <li><strong>Untruncated dialogue with privacy allowlist filtering.</strong> Discovery prefers <code>transcript_full.jsonl</code> and shadows its middle-truncated <code>transcript.jsonl</code> twin (falling back to <code>transcript.jsonl</code> when alone), so long user prompts and assistant reports remain searchable in full without scanning a session twice. Only explicit <code>DONE</code> user requests and assistant replies enter the index; tool outputs, thinking traces, attachments, local UI <code>file:///</code> headers, and injected <code>&lt;ADDITIONAL_METADATA&gt;</code> / <code>&lt;USER_SETTINGS_CHANGE&gt;</code> / <code>&lt;SYSTEM_MESSAGE&gt;</code> envelopes are stripped.</li>
+      </ul>
+      <ul class="zh">
+        <li><strong>新增实验性 Antigravity 与 Antigravity CLI 数据源。</strong><code>shlog sync --source antigravity</code>（<code>~/.gemini/antigravity/brain</code>）与 <code>shlog sync --source antigravity-cli</code>（<code>~/.gemini/antigravity-cli/brain</code>）现可将本地 Google Antigravity 桌面/IDE 与 <code>agy</code> CLI 会话写入同一套 SQLite FTS5 索引，日常跨源裸 <code>shlog find</code> 默认同时覆盖双端。由 @z2z23n0 贡献（#127）。</li>
+        <li><strong>优先索引完整对话并执行隐私白名单过滤。</strong>扫描优先读取 <code>transcript_full.jsonl</code> 并屏蔽同目录中间截断的 <code>transcript.jsonl</code>（仅存紧凑版时自动回退），长提问与长回复完整可搜且单会话只扫一次。仅已完成的用户显式提问与模型正文回复入库；工具输出、thinking、附件、本地 UI <code>file:///</code> 头以及注入的 <code>&lt;ADDITIONAL_METADATA&gt;</code> / <code>&lt;USER_SETTINGS_CHANGE&gt;</code> / <code>&lt;SYSTEM_MESSAGE&gt;</code> 信封均被剥离。</li>
+      </ul>
+    </section>
+
+    <section>
+      <div class="release-header">
         <span class="release-version">v0.6.3</span>
         <span class="release-date">2026-11-03</span>
       </div>
@@ -523,8 +538,8 @@
   </main>
 
   <footer>
-    <span class="en">Standalone Rust source &middot; native v0.6.3 &middot; historical npm releases retained below</span>
-    <span class="zh">Standalone Rust 源码 &middot; 原生 v0.6.3 &middot; 下方保留历史 npm 版本记录</span>
+    <span class="en">Standalone Rust source &middot; native v0.6.4 &middot; historical npm releases retained below</span>
+    <span class="zh">Standalone Rust 源码 &middot; 原生 v0.6.4 &middot; 下方保留历史 npm 版本记录</span>
   </footer>
 
   <script>
