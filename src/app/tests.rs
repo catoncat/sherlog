@@ -35,6 +35,7 @@ fn resolved_paths(directory: &TempDir, raw_root: &Path) -> ResolvedPaths {
         default_claude_code_dir: directory.path().join("missing-claude"),
         default_pi_dir: directory.path().join("missing-pi"),
         default_dsh_dir: directory.path().join("missing-dsh"),
+        default_antigravity_dir: directory.path().join("missing-antigravity"),
         legacy_data_dirs: vec![],
     }
 }
@@ -1328,6 +1329,156 @@ fn dsh_sync_find_read_page_round_trip() {
             "stats".to_owned(),
             "--source".to_owned(),
             "dsh".to_owned(),
+            "--db".to_owned(),
+            db,
+            "--json".to_owned(),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    let stats: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(stats["sessionCount"], 1);
+    assert_eq!(stats["messageCount"], 2);
+}
+
+#[test]
+fn antigravity_sync_find_read_page_round_trip() {
+    let directory = TempDir::new().unwrap();
+    let root = directory.path().join("antigravity-brain");
+    let id = "ea8a0311-5773-4dc9-aeec-55d056072443";
+    let logs_dir = root.join(id).join(".system_generated").join("logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let raw = logs_dir.join("transcript.jsonl");
+    let lines = [
+        serde_json::json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-11-30T08:08:38Z",
+            "content": "<USER_REQUEST>\nantigravity e2e query\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal clock\n</ADDITIONAL_METADATA>"
+        })
+        .to_string(),
+        serde_json::json!({
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-11-30T08:08:39Z",
+            "content": "tool stdout noise"
+        })
+        .to_string(),
+        serde_json::json!({
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-11-30T08:08:40Z",
+            "model": "gemini-4-neon-high",
+            "content": "antigravity e2e answer"
+        })
+        .to_string(),
+    ];
+    std::fs::write(&raw, format!("{}\n", lines.join("\n"))).unwrap();
+
+    let paths = resolved_paths(&directory, &root);
+    let mut services = NativeAppServices::new(paths.clone(), directory.path().to_path_buf());
+    let db = paths.db_path.to_string_lossy().into_owned();
+    let root_text = root.to_string_lossy().into_owned();
+
+    let (code, stdout, stderr) = run_cli(
+        &mut services,
+        vec![
+            "shlog".to_owned(),
+            "sync".to_owned(),
+            "--source".to_owned(),
+            "antigravity".to_owned(),
+            "--root".to_owned(),
+            root_text.clone(),
+            "--db".to_owned(),
+            db.clone(),
+            "--json".to_owned(),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    let sync: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(sync["added"], 1);
+
+    let (code, stdout, stderr) = run_cli(
+        &mut services,
+        vec![
+            "shlog".to_owned(),
+            "find".to_owned(),
+            "antigravity e2e".to_owned(),
+            "--source".to_owned(),
+            "antigravity".to_owned(),
+            "--root".to_owned(),
+            root_text,
+            "--db".to_owned(),
+            db.clone(),
+            "--json".to_owned(),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    let find: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(find["results"][0]["sourceId"], "antigravity");
+    assert_eq!(
+        find["results"][0]["sessionRef"],
+        format!("antigravity:{id}")
+    );
+    assert_eq!(find["results"][0]["matchSeq"], 0);
+
+    let (code, stdout, stderr) = run_cli(
+        &mut services,
+        vec![
+            "shlog".to_owned(),
+            "read-page".to_owned(),
+            format!("antigravity:{id}"),
+            "--source".to_owned(),
+            "antigravity".to_owned(),
+            "--db".to_owned(),
+            db.clone(),
+            "--json".to_owned(),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    let page: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(page["totalCount"], 2);
+    assert_eq!(page["messages"][0]["contentText"], "antigravity e2e query");
+    assert_eq!(page["messages"][1]["contentText"], "antigravity e2e answer");
+
+    let (code, stdout, stderr) = run_cli(
+        &mut services,
+        vec![
+            "shlog".to_owned(),
+            "list".to_owned(),
+            "--source".to_owned(),
+            "antigravity".to_owned(),
+            "--db".to_owned(),
+            db.clone(),
+            "--json".to_owned(),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    let list: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(list["results"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        list["results"][0]["sessionUuid"],
+        format!("antigravity:{id}")
+    );
+    assert_eq!(list["results"][0]["messageCount"], 2);
+
+    let (code, stdout, stderr) = run_cli(
+        &mut services,
+        vec![
+            "shlog".to_owned(),
+            "stats".to_owned(),
+            "--source".to_owned(),
+            "antigravity".to_owned(),
             "--db".to_owned(),
             db,
             "--json".to_owned(),

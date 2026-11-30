@@ -1201,3 +1201,320 @@ fn codex_rejects_a_torn_compressed_rollout_instead_of_indexing_a_prefix() {
     assert_eq!(scan.failures[0].file_path, compressed);
     assert!(SourceCatalog.project(&file, file.size, None).is_err());
 }
+
+#[test]
+fn antigravity_adapter_accepts_real_messages_and_rejects_private_records() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("antigravity");
+    let session_id = "11111111-2222-4333-8444-555555555555";
+    let logs_dir = root.join(session_id).join(".system_generated").join("logs");
+    fs::create_dir_all(logs_dir.join("chunks").join("transcript")).unwrap();
+
+    // Companion files that must be ignored during discovery.
+    write_lines(
+        &logs_dir.join("transcript_full.jsonl"),
+        &[json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-11-30T08:08:38Z",
+            "content": "full transcript duplicate must not scan"
+        })
+        .to_string()],
+    );
+    write_lines(
+        &logs_dir
+            .join("chunks")
+            .join("transcript")
+            .join("chunk_0000.jsonl"),
+        &[json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-11-30T08:08:38Z",
+            "content": "chunk duplicate must not scan"
+        })
+        .to_string()],
+    );
+
+    let transcript = logs_dir.join("transcript.jsonl");
+    write_lines(
+        &transcript,
+        &[
+            json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:08:38Z",
+                "content": "<USER_REQUEST>\naccepted wrapped user request\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-30T16:08:38+08:00.\nsecret uploaded image path must not leak\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nsettings change must not leak\n</USER_SETTINGS_CHANGE>",
+                "media": [{"uri": "file:///secret-attachment.png"}]
+            })
+            .to_string(),
+            // Tool-only planner response: updates model, emits no message.
+            json!({
+                "step_index": 1,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:08:39Z",
+                "model": "gemini-initial",
+                "thinking": "planner thinking must not leak",
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "tool arg must not leak"}}]
+            })
+            .to_string(),
+            // Tool output record: rejected.
+            json!({
+                "step_index": 2,
+                "source": "MODEL",
+                "type": "GENERIC",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:08:40Z",
+                "content": "tool output must not leak"
+            })
+            .to_string(),
+            // Final assistant response with mid-session model switch.
+            json!({
+                "step_index": 3,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:08:45Z",
+                "model": "gemini-4-neon-high",
+                "thinking": "second thinking must not leak",
+                "content": "accepted antigravity assistant reply"
+            })
+            .to_string(),
+            // Plain (unwrapped) explicit user input.
+            json!({
+                "step_index": 4,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:09:00Z",
+                "content": "accepted plain user follow-up"
+            })
+            .to_string(),
+            // System / error / non-DONE / non-explicit records: rejected.
+            json!({
+                "step_index": 5,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:09:01Z",
+                "content": "system message must not leak"
+            })
+            .to_string(),
+            json!({
+                "step_index": 6,
+                "source": "SYSTEM",
+                "type": "ERROR_MESSAGE",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:09:02Z",
+                "error": "error payload must not leak"
+            })
+            .to_string(),
+            json!({
+                "step_index": 7,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "RUNNING",
+                "created_at": "2026-11-30T08:09:03Z",
+                "content": "in-flight response must not leak"
+            })
+            .to_string(),
+            json!({
+                "step_index": 8,
+                "source": "USER_IMPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:09:04Z",
+                "content": "implicit user input must not leak"
+            })
+            .to_string(),
+            // Empty <USER_REQUEST> wrapper with trailing metadata: rejected.
+            json!({
+                "step_index": 9,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:09:05Z",
+                "content": "<USER_REQUEST>\n  \n</USER_REQUEST>\n<ADDITIONAL_METADATA>empty wrapper metadata must not leak</ADDITIONAL_METADATA>"
+            })
+            .to_string(),
+        ],
+    );
+
+    let scan = scan_all(SourceId::Antigravity, &root);
+    assert_eq!(scan.files.len(), 1);
+    assert_eq!(scan.files[0].file_path, transcript);
+    assert_eq!(scan.files[0].path_date.as_deref(), Some("2026-11-30"));
+    assert!(scan.files[0].cwd.is_empty());
+
+    let projected = expect_projected(project(&scan.files[0], scan.files[0].size, None));
+    assert_eq!(projected.session.source_id, SourceId::Antigravity);
+    assert_eq!(projected.session.native_session_id, session_id);
+    assert_eq!(
+        projected.session.session_key,
+        format!("antigravity:{session_id}")
+    );
+    assert_eq!(projected.session.model, "gemini-4-neon-high");
+    assert_eq!(projected.session.title, "accepted wrapped user request");
+    assert_eq!(projected.session.started_at, "2026-11-30T08:08:38Z");
+    assert_eq!(projected.session.ended_at, "2026-11-30T08:09:00Z");
+    assert_eq!(projected.documents.len(), 3);
+    assert_eq!(
+        projected.documents[0].message.content_text,
+        "accepted wrapped user request"
+    );
+    assert_eq!(
+        projected.documents[1].message.content_text,
+        "accepted antigravity assistant reply"
+    );
+    assert_eq!(
+        projected.documents[2].message.content_text,
+        "accepted plain user follow-up"
+    );
+    assert!(
+        projected
+            .documents
+            .iter()
+            .all(|document| document.raw_end > document.raw_start)
+    );
+
+    let searchable = serde_json::to_string(&projected).unwrap();
+    for rejected in [
+        "secret uploaded image path must not leak",
+        "settings change must not leak",
+        "secret-attachment.png",
+        "planner thinking must not leak",
+        "second thinking must not leak",
+        "tool arg must not leak",
+        "tool output must not leak",
+        "system message must not leak",
+        "error payload must not leak",
+        "in-flight response must not leak",
+        "implicit user input must not leak",
+        "empty wrapper metadata must not leak",
+        "full transcript duplicate must not scan",
+        "chunk duplicate must not scan",
+    ] {
+        assert!(
+            !searchable.contains(rejected),
+            "Antigravity leaked {rejected}"
+        );
+    }
+
+    // Delta checkpoints are rejected conservatively until true delta exists.
+    assert!(matches!(
+        project(
+            &scan.files[0],
+            scan.files[0].size,
+            Some(&projected.checkpoint)
+        ),
+        ProjectionOutcome::FullRequired {
+            reason: FullProjectionReason::DeltaUnsupported,
+            read_proof: None,
+        }
+    ));
+}
+
+#[test]
+fn antigravity_rejected_append_preserves_accepted_fingerprint_and_rejects_incomplete() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("antigravity");
+    let logs_dir = root
+        .join("session-ag-fp")
+        .join(".system_generated")
+        .join("logs");
+    fs::create_dir_all(&logs_dir).unwrap();
+    let transcript = logs_dir.join("transcript.jsonl");
+    write_lines(
+        &transcript,
+        &[
+            // Missing created_at: incomplete record must be rejected.
+            json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "content": "timeless user must not project"
+            })
+            .to_string(),
+            // Unclosed <USER_REQUEST> envelope: rejected so metadata never leaks.
+            json!({
+                "step_index": 1,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:00:00Z",
+                "content": "<USER_REQUEST>\nunclosed request must not leak"
+            })
+            .to_string(),
+            json!({
+                "step_index": 2,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-11-30T08:01:00Z",
+                "content": "<USER_REQUEST>\nbaseline antigravity question\n</USER_REQUEST>"
+            })
+            .to_string(),
+        ],
+    );
+
+    let baseline = scan_all(SourceId::Antigravity, &root);
+    assert_eq!(baseline.files.len(), 1);
+    let projected = expect_projected(project(&baseline.files[0], baseline.files[0].size, None));
+    assert_eq!(projected.documents.len(), 1);
+    assert_eq!(
+        projected.documents[0].message.content_text,
+        "baseline antigravity question"
+    );
+
+    // Appending a rejected/private record must not alter accepted_fingerprint.
+    let mut handle = fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript)
+        .unwrap();
+    writeln!(
+        handle,
+        "{}",
+        json!({
+            "step_index": 3,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-11-30T08:02:00Z",
+            "content": "private tool stdout"
+        })
+    )
+    .unwrap();
+    let after_rejected = scan_all(SourceId::Antigravity, &root);
+    assert_eq!(
+        after_rejected.files[0].accepted_fingerprint,
+        baseline.files[0].accepted_fingerprint
+    );
+
+    // Appending an accepted assistant reply must change accepted_fingerprint.
+    writeln!(
+        handle,
+        "{}",
+        json!({
+            "step_index": 4,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-11-30T08:03:00Z",
+            "content": "accepted reply"
+        })
+    )
+    .unwrap();
+    let after_accepted = scan_all(SourceId::Antigravity, &root);
+    assert_ne!(
+        after_accepted.files[0].accepted_fingerprint,
+        baseline.files[0].accepted_fingerprint
+    );
+}

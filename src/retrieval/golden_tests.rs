@@ -399,7 +399,8 @@ fn global_merge_uses_rrf_and_stable_cross_source_order() {
             SourceId::Codex,
             SourceId::ClaudeCode,
             SourceId::Pi,
-            SourceId::Dsh
+            SourceId::Dsh,
+            SourceId::Antigravity,
         ]
     );
     assert_eq!(

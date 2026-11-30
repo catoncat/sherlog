@@ -47,7 +47,7 @@ shlog read-range <sessionRef> --seq <matchSeq>   # read around a match
 shlog read-page <sessionRef> --offset 0 --limit 20  # read from the top
 ```
 
-`find` searches all public sources by default; `sync` writes only one. A bare `shlog sync` refreshes the default Codex index, and its text output says so explicitly. Sessions from `pi`, `claude-code`, and `dsh` need their own sync before a miss is trustworthy:
+`find` searches all public sources by default; `sync` writes only one. A bare `shlog sync` refreshes the default Codex index, and its text output says so explicitly. Sessions from `pi`, `claude-code`, `dsh`, and `antigravity` need their own sync before a miss is trustworthy:
 
 ```bash
 shlog sync --source pi

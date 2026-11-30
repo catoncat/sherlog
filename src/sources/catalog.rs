@@ -16,7 +16,7 @@ use super::{
     ProjectionCheckpoint, ProjectionOutcome, SourceError, SourceFile, SourceMetadataCache,
     SourceScan, SourceScanFailure,
 };
-use super::{claude_code, codex, dsh, pi};
+use super::{antigravity, claude_code, codex, dsh, pi};
 
 /// Versioned per-source prefix for accepted-record fingerprints.  Bumping one
 /// of these makes every cached fingerprint from the previous interpretation
@@ -26,6 +26,7 @@ const CODEX_ACCEPTED_PREFIX: &str = codex::ACCEPTED_PREFIX;
 const CLAUDE_ACCEPTED_PREFIX: &str = "accepted-v1:claude-code:";
 const PI_ACCEPTED_PREFIX: &str = "accepted-v1:pi:";
 const DSH_ACCEPTED_PREFIX: &str = "accepted-v1:dsh:";
+const ANTIGRAVITY_ACCEPTED_PREFIX: &str = "accepted-v1:antigravity:";
 
 #[derive(Clone, Debug)]
 pub(crate) struct AcceptedMetadata {
@@ -229,7 +230,7 @@ impl SourceCatalog {
     pub fn superseded_path(&self, source_id: SourceId, path: &Path) -> Option<PathBuf> {
         match source_id {
             SourceId::Codex => codex::rollout_twin(path),
-            SourceId::ClaudeCode | SourceId::Pi | SourceId::Dsh => None,
+            SourceId::ClaudeCode | SourceId::Pi | SourceId::Dsh | SourceId::Antigravity => None,
         }
     }
 
@@ -244,6 +245,7 @@ impl SourceCatalog {
             SourceId::ClaudeCode => claude_code::project(file, read_limit, checkpoint),
             SourceId::Pi => pi::project(file, read_limit, checkpoint),
             SourceId::Dsh => dsh::project(file, read_limit, checkpoint),
+            SourceId::Antigravity => antigravity::project(file, read_limit, checkpoint),
         }
     }
 }
@@ -259,6 +261,10 @@ fn source_file_accepted(source_id: SourceId, path: &Path) -> bool {
         // that exact compressed suffix is decoded as zstd.
         SourceId::Codex => codex::is_rollout_file(path),
         SourceId::ClaudeCode | SourceId::Pi => extension == Some("jsonl"),
+        // Antigravity stores `transcript.jsonl`, `transcript_full.jsonl`, and
+        // `chunks/**` under `<session-id>/.system_generated/logs/`. Accept only
+        // the top-level `transcript.jsonl` per session.
+        SourceId::Antigravity => antigravity::is_transcript_file(path),
     }
 }
 
@@ -294,6 +300,7 @@ fn accepted_metadata(
         SourceId::ClaudeCode => claude_code::inventory_metadata(path),
         SourceId::Pi => pi::inventory_metadata(path),
         SourceId::Dsh => dsh::inventory_metadata(path),
+        SourceId::Antigravity => antigravity::inventory_metadata(path),
     }
 }
 
@@ -303,6 +310,7 @@ fn accepted_fingerprint_prefix(source_id: SourceId) -> &'static str {
         SourceId::ClaudeCode => CLAUDE_ACCEPTED_PREFIX,
         SourceId::Pi => PI_ACCEPTED_PREFIX,
         SourceId::Dsh => DSH_ACCEPTED_PREFIX,
+        SourceId::Antigravity => ANTIGRAVITY_ACCEPTED_PREFIX,
     }
 }
 

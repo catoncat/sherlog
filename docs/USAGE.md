@@ -111,6 +111,7 @@ shlog find "X" --cwd /Users/you/work/project --sort ended \
 - `claude-code`（experimental transcript reader）
 - `pi`（experimental transcript reader）
 - `dsh`（experimental zstd transcript reader）
+- `antigravity`（experimental transcript reader）
 
 默认 root：
 
@@ -119,6 +120,7 @@ codex        ~/.codex/sessions
 claude-code  ~/.claude/projects
 pi           ~/.pi/agent/sessions
 dsh          ~/.dsh/sessions
+antigravity  ~/.gemini/antigravity/brain
 ```
 
 `find` 省略 `--source` 时跨所有公开 source 搜索；`--source all` 等价。`status`、`sync`、`list`、`stats` 省略时默认 Codex。bare session id 也按 Codex 解释，跨 source 请直接使用 `find` 返回的 `sessionRef`：
@@ -128,7 +130,7 @@ shlog find "deployment failure" --source claude-code
 shlog read-page claude-code:<native-session-id> --offset 0 --limit 20
 ```
 
-写入与读取的 source 默认值不对称：`find` 默认搜全部 source，而 `sync` 默认只写 Codex。裸 `shlog sync` 不会刷新 `pi` / `claude-code` / `dsh` 的索引，文本输出会打印一行 `scope:` 说明这次只刷了哪个 source，并给出其余 source 的 `--source` 命令。跨 source 结论依赖 freshness 时，对每个相关 source 单独 `shlog sync --source <id>`，或先跑 `shlog status --source <id> --json` 看 `recommendedAction`。
+写入与读取的 source 默认值不对称：`find` 默认搜全部 source，而 `sync` 默认只写 Codex。裸 `shlog sync` 不会刷新 `pi` / `claude-code` / `dsh` / `antigravity` 的索引，文本输出会打印一行 `scope:` 说明这次只刷了哪个 source，并给出其余 source 的 `--source` 命令。跨 source 结论依赖 freshness 时，对每个相关 source 单独 `shlog sync --source <id>`，或先跑 `shlog status --source <id> --json` 看 `recommendedAction`。
 
 未知 source 在扫描/查询前返回 `unsupported_source`。
 
